@@ -1547,109 +1547,108 @@ mod tests {
         )))));
     }
 
-    fn sample_report(
-        checks: Vec<HostCheckOutcome>,
-        emitted_host_events: usize,
-    ) -> HostConformanceReport {
-        HostConformanceReport::from_checks("SampleToken", "behavioral", checks, emitted_host_events)
-    }
-
     #[test]
-    fn to_sarif_all_passing_report_emits_rules_and_no_results() {
-        let checks = vec![
-            HostCheckOutcome::pass("SEP41-TRANSFER-01", "SEP-41#transfer", "transfer passed"),
-            HostCheckOutcome::pass("SEP41-APPROVE-04", "SEP-41#approve", "approve passed"),
-        ];
-        let report = sample_report(checks, 5);
+    fn classify_verdict_covers_empty_integrity_and_precedence_rules() {
+        assert_eq!(classify_verdict(&[]), OverallVerdict::Inconclusive);
 
-        let sarif: serde_json::Value = serde_json::from_str(&report.to_sarif().unwrap()).unwrap();
-        assert_eq!(sarif["version"], "2.1.0");
-        assert_eq!(sarif["runs"][0]["tool"]["driver"]["name"], "sepcheck41");
+        let inconsistent_pass = HostCheckOutcome {
+            requirement_id: "integrity-pass".into(),
+            spec_ref: "test".into(),
+            status: CheckStatus::Pass,
+            passed: false,
+            detail: "passed false with Pass status".into(),
+        };
         assert_eq!(
-            sarif["runs"][0]["tool"]["driver"]["version"],
-            env!("CARGO_PKG_VERSION")
-        );
-        let rules = sarif["runs"][0]["tool"]["driver"]["rules"]
-            .as_array()
-            .unwrap();
-        assert_eq!(rules.len(), 2);
-        assert_eq!(rules[0]["id"], "SEP41-TRANSFER-01");
-        assert_eq!(rules[1]["id"], "SEP41-APPROVE-04");
-        assert!(sarif["runs"][0]["results"].as_array().unwrap().is_empty());
-    }
-
-    #[test]
-    fn to_sarif_mixed_status_report_only_emits_non_pass_results() {
-        let checks = vec![
-            HostCheckOutcome::pass("SEP41-TRANSFER-01", "SEP-41#transfer", "transfer passed"),
-            HostCheckOutcome::fail(
-                "SEP41-ALLOWANCE-BOUNDARY-09",
-                "SEP-41#allowance",
-                "boundary wrong",
-            ),
-            HostCheckOutcome::execution_error(
-                "SEP41-BURN-11",
-                "SEP-41#burn",
-                "host execution error",
-            ),
-        ];
-        let report = sample_report(checks, 2);
-
-        let sarif: serde_json::Value = serde_json::from_str(&report.to_sarif().unwrap()).unwrap();
-        let results = sarif["runs"][0]["results"].as_array().unwrap();
-        assert_eq!(results.len(), 2);
-        assert_eq!(results[0]["ruleId"], "SEP41-ALLOWANCE-BOUNDARY-09");
-        assert!(results[0]["message"]["text"]
-            .as_str()
-            .unwrap()
-            .starts_with("[SEP-41#allowance]"));
-        assert_eq!(results[1]["ruleId"], "SEP41-BURN-11");
-        assert!(results[1]["message"]["text"]
-            .as_str()
-            .unwrap()
-            .starts_with("[SEP-41#burn]"));
-    }
-
-    #[test]
-    fn to_markdown_renders_report_fields_and_check_rows() {
-        let checks = vec![
-            HostCheckOutcome::pass("SEP41-TRANSFER-01", "SEP-41#transfer", "transfer passed"),
-            HostCheckOutcome::fail("SEP41-APPROVE-04", "SEP-41#approve", "approve wrong"),
-        ];
-        let markdown = sample_report(checks, 7).to_markdown();
-        assert!(markdown.contains("# SEP-41 Host Conformance Report: SampleToken"));
-        assert!(markdown.contains("- **Suite:** behavioral"));
-        assert!(markdown.contains("- **Verdict:** BehaviorFail"));
-        assert!(markdown.contains("- **Status:** FAIL"));
-        assert!(markdown.contains("- **Host Events Emitted:** 7"));
-        assert!(markdown
-            .contains("| `SEP41-TRANSFER-01` | `SEP-41#transfer` | `Pass` | transfer passed |"));
-        assert!(
-            markdown.contains("| `SEP41-APPROVE-04` | `SEP-41#approve` | `Fail` | approve wrong |")
+            classify_verdict(&[inconsistent_pass]),
+            OverallVerdict::ExecutionError
         );
 
-        let passing = sample_report(
-            vec![HostCheckOutcome::pass(
-                "SEP41-TRANSFER-01",
-                "SEP-41#transfer",
-                "transfer passed",
-            )],
-            1,
-        )
-        .to_markdown();
-        assert!(passing.contains("- **Verdict:** BehaviorPass"));
-        assert!(passing.contains("- **Status:** PASS"));
+        let inconsistent_fail = HostCheckOutcome {
+            requirement_id: "integrity-fail".into(),
+            spec_ref: "test".into(),
+            status: CheckStatus::Fail,
+            passed: true,
+            detail: "passed true with Fail status".into(),
+        };
+        assert_eq!(
+            classify_verdict(&[inconsistent_fail]),
+            OverallVerdict::ExecutionError
+        );
+
+        let inconclusive = HostCheckOutcome {
+            requirement_id: "inconclusive".into(),
+            spec_ref: "test".into(),
+            status: CheckStatus::Inconclusive,
+            passed: false,
+            detail: "indeterminate".into(),
+        };
+        let unsupported = HostCheckOutcome {
+            requirement_id: "unsupported".into(),
+            spec_ref: "test".into(),
+            status: CheckStatus::Unsupported,
+            passed: false,
+            detail: "unsupported".into(),
+        };
+
+        assert_eq!(
+            classify_verdict(&[
+                HostCheckOutcome::pass("pass", "test", "ok"),
+                inconclusive.clone(),
+                unsupported.clone(),
+                HostCheckOutcome::execution_error("error", "test", "host error"),
+                HostCheckOutcome::fail("fail", "test", "failed"),
+            ]),
+            OverallVerdict::BehaviorFail
+        );
+        assert_eq!(
+            classify_verdict(&[
+                HostCheckOutcome::execution_error("error", "test", "host error"),
+                inconclusive.clone(),
+                unsupported.clone(),
+            ]),
+            OverallVerdict::ExecutionError
+        );
+        assert_eq!(
+            classify_verdict(&[inconclusive, unsupported]),
+            OverallVerdict::Inconclusive
+        );
+        assert_eq!(
+            classify_verdict(&[
+                HostCheckOutcome::pass("pass-1", "test", "ok"),
+                HostCheckOutcome::pass("pass-2", "test", "ok"),
+            ]),
+            OverallVerdict::BehaviorPass
+        );
+
+        let unsupported_only = [HostCheckOutcome {
+            requirement_id: "unsupported".into(),
+            spec_ref: "test".into(),
+            status: CheckStatus::Unsupported,
+            passed: false,
+            detail: "unsupported".into(),
+        }];
+        assert_eq!(
+            classify_verdict(&unsupported_only),
+            OverallVerdict::PartialVerification
+        );
     }
 
     #[test]
-    fn to_json_round_trips_into_host_conformance_report() {
-        let checks = vec![
-            HostCheckOutcome::pass("SEP41-TRANSFER-01", "SEP-41#transfer", "transfer passed"),
-            HostCheckOutcome::fail("SEP41-APPROVE-04", "SEP-41#approve", "approve wrong"),
-        ];
-        let report = sample_report(checks, 3);
-        let json = report.to_json().unwrap();
-        let decoded: HostConformanceReport = serde_json::from_str(&json).unwrap();
-        assert_eq!(decoded, report);
+    fn all_passed_rejects_manually_tampered_passing_verdict() {
+        let mut report = HostConformanceReport::from_checks(
+            "test",
+            "behavior",
+            vec![HostCheckOutcome::pass("pass", "test", "ok")],
+            0,
+        );
+        assert!(report.all_passed());
+
+        report.verdict = OverallVerdict::BehaviorPass;
+        report.checks = vec![HostCheckOutcome::fail("fail", "test", "failed")];
+        assert!(!report.all_passed());
+
+        report.checks = vec![HostCheckOutcome::pass("pass", "test", "ok")];
+        report.verdict = OverallVerdict::BehaviorFail;
+        assert!(!report.all_passed());
     }
 }

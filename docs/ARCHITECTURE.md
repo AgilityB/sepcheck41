@@ -2,6 +2,8 @@
 
 ## Overview
 
+- [SEP-41 Events Reference](EVENTS_REFERENCE.md)
+
 `sepcheck41` is a Soroban SEP-41 behavioral conformance, authorization-enforcement, external WASM inspection, and Stellar Asset Contract (SAC) parity harness built directly on `soroban-sdk` (`30.0.0`, Protocol 30).
 
 ```mermaid

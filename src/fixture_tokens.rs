@@ -303,6 +303,11 @@ fn core_burn_from(env: &Env, mode: TokenBehavior, spender: Address, from: Addres
         panic_with_error!(env, FixtureError::InsufficientAllowance);
     }
 
+    let fb = core_balance(env, &from);
+    if fb < amount {
+        panic_with_error!(env, FixtureError::InsufficientBalance);
+    }
+
     if amount > 0 {
         let entry: RefAllowance = env
             .storage()
@@ -318,10 +323,6 @@ fn core_burn_from(env: &Env, mode: TokenBehavior, spender: Address, from: Addres
         );
     }
 
-    let fb = core_balance(env, &from);
-    if fb < amount {
-        panic_with_error!(env, FixtureError::InsufficientBalance);
-    }
     env.storage()
         .persistent()
         .set(&RefKey::Bal(from.clone()), &(fb - amount));

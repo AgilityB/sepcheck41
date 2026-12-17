@@ -1,0 +1,39 @@
+name: Propose SEP-41 Check or Control
+description: Propose a new SEP-41 behavioral, authorization, parity, or negative-control check.
+title: "[check]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Review [CONTRIBUTING.md](../../blob/main/CONTRIBUTING.md) and [docs/REPRODUCIBILITY.md](../../blob/main/docs/REPRODUCIBILITY.md) before proposing new checks or controls.
+
+  - type: textarea
+    id: sep41-scope
+    attributes:
+      label: SEP-41 Clause or Harness Scope
+      description: Identify the SEP-41 clause(s) covered, or note why the check is harness-specific.
+      placeholder: Which SEP-41 requirement or edge case does this check target?
+    validations:
+      required: true
+
+  - type: textarea
+    id: behavior-and-controls
+    attributes:
+      label: Expected Behavior, Positive Control & Negative Mutant
+      description: Describe the expected state/event/auth behavior, a passing control case, and a failing negative control or mutant case.
+      placeholder: |
+        - Expected behavior:
+        - Positive control:
+        - Negative control / mutant:
+    validations:
+      required: true
+
+  - type: textarea
+    id: result-classification
+    attributes:
+      label: Outcome & Error Classification Notes
+      description: Specify how setup errors, measured invariant violations, and incomplete results should be distinguished.
+      placeholder: How should pass, fail, setup error, or incomplete outcomes be reported?
+    validations:
+      required: false

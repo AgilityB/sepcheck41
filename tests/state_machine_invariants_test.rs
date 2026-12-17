@@ -108,6 +108,95 @@ fn run_state_machine_invariants(
     assert_invariants(expected_supply);
 }
 
+fn run_burn_from_boundaries(
+    env: &Env,
+    token_id: &Address,
+    accounts: &[Address; 3],
+    allowance_error: u32,
+    balance_error: u32,
+) {
+    let client = TokenClient::new(env, token_id);
+    let holder = &accounts[0];
+    let spender = &accounts[2];
+    let exp = env.ledger().sequence() + 10;
+    client.approve(holder, spender, &300, &exp);
+    client.burn_from(spender, holder, &80);
+    assert_eq!(client.allowance(holder, spender), 220);
+    client.burn_from(spender, holder, &120);
+    assert_eq!(client.allowance(holder, spender), 100);
+
+    let balances = accounts
+        .iter()
+        .map(|account| client.balance(account))
+        .collect::<Vec<_>>();
+    let supply = accounts
+        .iter()
+        .map(|account| client.balance(account))
+        .sum::<i128>();
+    assert_eq!(
+        client.try_burn_from(spender, holder, &101),
+        Err(Ok(Error::from_contract_error(allowance_error)))
+    );
+    assert_eq!(
+        accounts
+            .iter()
+            .map(|account| client.balance(account))
+            .collect::<Vec<_>>(),
+        balances
+    );
+    assert_eq!(client.allowance(holder, spender), 100);
+    assert_eq!(
+        accounts
+            .iter()
+            .map(|account| client.balance(account))
+            .sum::<i128>(),
+        supply
+    );
+
+    env.ledger().with_mut(|l| l.sequence_number = exp);
+    assert_eq!(client.allowance(holder, spender), 100);
+    client.burn_from(spender, holder, &100);
+    assert_eq!(client.allowance(holder, spender), 0);
+    env.ledger().with_mut(|l| l.sequence_number = exp + 1);
+    assert_eq!(client.allowance(holder, spender), 0);
+    assert_eq!(
+        client.try_burn_from(spender, holder, &1),
+        Err(Ok(Error::from_contract_error(allowance_error)))
+    );
+
+    client.transfer(holder, &accounts[1], &600);
+    assert_eq!(client.balance(holder), 100);
+    let balance_exp = env.ledger().sequence() + 10;
+    client.approve(holder, spender, &300, &balance_exp);
+    let snapshot_allowance = client.allowance(holder, spender);
+    let snapshot_supply = accounts
+        .iter()
+        .map(|account| client.balance(account))
+        .sum::<i128>();
+    assert_eq!(
+        client.try_burn_from(spender, holder, &101),
+        Err(Ok(Error::from_contract_error(balance_error)))
+    );
+    assert_eq!(client.balance(holder), 100);
+    assert_eq!(client.allowance(holder, spender), snapshot_allowance);
+    assert_eq!(
+        accounts
+            .iter()
+            .map(|account| client.balance(account))
+            .sum::<i128>(),
+        snapshot_supply
+    );
+    client.burn_from(spender, holder, &100);
+    assert_eq!(client.allowance(holder, spender), 200);
+    assert_eq!(
+        accounts
+            .iter()
+            .map(|account| client.balance(account))
+            .sum::<i128>(),
+        snapshot_supply - 100
+    );
+}
+
 #[test]
 fn state_machine_invariants_hold_on_real_sac_v2() {
     let env = Env::default();
@@ -151,4 +240,123 @@ fn state_machine_invariants_hold_on_reference_sep41_token() {
             FixtureError::InsufficientAllowance as u32,
         ],
     );
+}
+
+fn run_zero_amount_and_expiry_overwrite_checks(
+    env: &Env,
+    token_id: &Address,
+    accounts: &[Address; 3],
+    initial_supply: i128,
+) {
+    let client = TokenClient::new(env, token_id);
+    let spender = &accounts[2];
+    let owner = &accounts[0];
+    let recipient = &accounts[1];
+
+    let snap_balances = || {
+        [
+            client.balance(&accounts[0]),
+            client.balance(&accounts[1]),
+            client.balance(&accounts[2]),
+        ]
+    };
+    let assert_supply_and_balances = |expected_supply: i128, expected_balances: &[i128; 3]| {
+        let mut sum = 0i128;
+        for (i, acc) in accounts.iter().enumerate() {
+            let b = client.balance(acc);
+            assert_eq!(b, expected_balances[i], "balance[{i}] changed unexpectedly");
+            sum += b;
+        }
+        assert_eq!(
+            sum, expected_supply,
+            "total supply changed unexpectedly: got {sum}, expected {expected_supply}"
+        );
+    };
+
+    let base_exp = env.ledger().sequence() + 20;
+    client.approve(owner, spender, &250, &base_exp);
+    assert_eq!(client.allowance(owner, spender), 250);
+
+    // 1. Zero-amount delegated transfer_from and burn preserve balances, allowance, and supply.
+    let before_zero = snap_balances();
+    client.transfer_from(spender, owner, recipient, &0);
+    assert_eq!(client.allowance(owner, spender), 250);
+    assert_supply_and_balances(initial_supply, &before_zero);
+
+    client.burn(recipient, &0);
+    assert_eq!(client.allowance(owner, spender), 250);
+    assert_supply_and_balances(initial_supply, &before_zero);
+
+    // 2. Overwrite approval with a shorter live_until_ledger -> drops to 0 right after new expiry.
+    let shorter_exp = env.ledger().sequence() + 5;
+    client.approve(owner, spender, &200, &shorter_exp);
+    assert_eq!(client.allowance(owner, spender), 200);
+
+    env.ledger().with_mut(|l| l.sequence_number = shorter_exp);
+    assert_eq!(client.allowance(owner, spender), 200);
+
+    env.ledger()
+        .with_mut(|l| l.sequence_number = shorter_exp + 1);
+    assert_eq!(client.allowance(owner, spender), 0);
+    assert_supply_and_balances(initial_supply, &before_zero);
+
+    // 3. Overwrite approval with a longer live_until_ledger -> spendable past previous expiry.
+    let longer_exp = shorter_exp + 25;
+    client.approve(owner, spender, &150, &longer_exp);
+    assert_eq!(client.allowance(owner, spender), 150);
+
+    env.ledger()
+        .with_mut(|l| l.sequence_number = shorter_exp + 1);
+    assert_eq!(client.allowance(owner, spender), 150);
+
+    env.ledger()
+        .with_mut(|l| l.sequence_number = shorter_exp + 10);
+    assert_eq!(client.allowance(owner, spender), 150);
+    client.transfer_from(spender, owner, recipient, &50);
+    assert_eq!(client.allowance(owner, spender), 100);
+
+    let after_spend = snap_balances();
+    assert_eq!(after_spend[0], before_zero[0] - 50);
+    assert_eq!(after_spend[1], before_zero[1] + 50);
+    assert_supply_and_balances(initial_supply, &after_spend);
+
+    // Confirm expiry past the new longer_exp still clears allowance and preserves supply.
+    env.ledger()
+        .with_mut(|l| l.sequence_number = longer_exp + 1);
+    assert_eq!(client.allowance(owner, spender), 0);
+    assert_supply_and_balances(initial_supply, &after_spend);
+}
+
+#[test]
+fn zero_amount_and_expiry_overwrites_hold_on_real_sac_v2() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().with_mut(|l| l.sequence_number = 2_000);
+    let issuer = Address::generate(&env);
+    let sac = env.register_stellar_asset_contract_v2(issuer);
+    let token_id = sac.address();
+    let admin = StellarAssetClient::new(&env, &token_id);
+
+    let accounts = [
+        Address::generate(&env),
+        Address::generate(&env),
+        Address::generate(&env),
+    ];
+    admin.mint(&accounts[0], &1_000);
+    run_zero_amount_and_expiry_overwrite_checks(&env, &token_id, &accounts, 1_000);
+}
+
+#[test]
+fn zero_amount_and_expiry_overwrites_hold_on_reference_sep41_token() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().with_mut(|l| l.sequence_number = 2_000);
+    let token_id = env.register(ReferenceSep41Token, ());
+    let accounts = [
+        Address::generate(&env),
+        Address::generate(&env),
+        Address::generate(&env),
+    ];
+    ReferenceSep41TokenClient::new(&env, &token_id).mint(&accounts[0], &1_000);
+    run_zero_amount_and_expiry_overwrite_checks(&env, &token_id, &accounts, 1_000);
 }

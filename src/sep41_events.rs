@@ -715,6 +715,179 @@ mod tests {
     }
 
     #[test]
+    fn clawback_rejects_concurrent_burn_or_transfer() {
+        let env = Env::default();
+        let from = Address::generate(&env);
+        let to = Address::generate(&env);
+        let symbol = |name: &str| ScVal::Symbol(ScSymbol(name.try_into().unwrap()));
+        let clawback = ContractEvent {
+            type_: ContractEventType::Contract,
+            body: ContractEventBody::V0(ContractEventV0 {
+                topics: vec![symbol("clawback"), address_to_scval(&env, &from)]
+                    .try_into()
+                    .unwrap(),
+                data: ScVal::I128(Int128Parts { hi: 0, lo: 120 }),
+            }),
+            ..Default::default()
+        };
+        let concurrent = |name: &str| ContractEvent {
+            type_: ContractEventType::Contract,
+            body: ContractEventBody::V0(ContractEventV0 {
+                topics: vec![symbol(name), address_to_scval(&env, &from)]
+                    .try_into()
+                    .unwrap(),
+                data: ScVal::I128(Int128Parts { hi: 0, lo: 120 }),
+            }),
+            ..Default::default()
+        };
+
+        assert!(matches!(
+            validate_clawback_event(&env, &[clawback.clone(), concurrent("burn")], &from, 120,),
+            Err(EventError::Invalid(_))
+        ));
+        assert!(matches!(
+            validate_clawback_event(
+                &env,
+                &[clawback, transfer_event(&env, &from, &to, None)],
+                &from,
+                120,
+            ),
+            Err(EventError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn duplicate_matching_events_are_inconclusive() {
+        let env = Env::default();
+        let from = Address::generate(&env);
+        let spender = Address::generate(&env);
+        let symbol = |name: &str| ScVal::Symbol(ScSymbol(name.try_into().unwrap()));
+
+        let transfer = transfer_event(&env, &from, &spender, None);
+        assert!(matches!(
+            validate_transfer_event(
+                &env,
+                &[transfer.clone(), transfer],
+                &from,
+                &spender,
+                42,
+                None,
+            ),
+            Err(EventError::Inconclusive(_))
+        ));
+
+        let approve = ContractEvent {
+            type_: ContractEventType::Contract,
+            body: ContractEventBody::V0(ContractEventV0 {
+                topics: vec![
+                    symbol("approve"),
+                    address_to_scval(&env, &from),
+                    address_to_scval(&env, &spender),
+                ]
+                .try_into()
+                .unwrap(),
+                data: ScVal::Vec(Some(
+                    vec![ScVal::I128(Int128Parts { hi: 0, lo: 42 }), ScVal::U32(150)]
+                        .try_into()
+                        .unwrap(),
+                )),
+            }),
+            ..Default::default()
+        };
+        assert!(matches!(
+            validate_approve_event(&env, &[approve.clone(), approve], &from, &spender, 42, 150),
+            Err(EventError::Inconclusive(_))
+        ));
+
+        let single_address_event = |name: &str, address: &Address| ContractEvent {
+            type_: ContractEventType::Contract,
+            body: ContractEventBody::V0(ContractEventV0 {
+                topics: vec![symbol(name), address_to_scval(&env, address)]
+                    .try_into()
+                    .unwrap(),
+                data: ScVal::I128(Int128Parts { hi: 0, lo: 42 }),
+            }),
+            ..Default::default()
+        };
+
+        let burn = single_address_event("burn", &from);
+        assert!(matches!(
+            validate_burn_event(&env, &[burn.clone(), burn], &from, 42),
+            Err(EventError::Inconclusive(_))
+        ));
+
+        let mint = single_address_event("mint", &spender);
+        assert!(matches!(
+            validate_mint_event(&env, &[mint.clone(), mint], &spender, 42),
+            Err(EventError::Inconclusive(_))
+        ));
+
+        let clawback = single_address_event("clawback", &from);
+        assert!(matches!(
+            validate_clawback_event(&env, &[clawback.clone(), clawback], &from, 42),
+            Err(EventError::Inconclusive(_))
+        ));
+    }
+
+    #[test]
+    fn non_symbol_map_keys_and_unsupported_payload_shapes_are_rejected() {
+        let env = Env::default();
+        let from = Address::generate(&env);
+        let to = Address::generate(&env);
+
+        let mut transfer = transfer_event(&env, &from, &to, None);
+        let ContractEventBody::V0(body) = &mut transfer.body;
+        body.data = ScVal::Map(Some(
+            vec![ScMapEntry {
+                key: ScVal::U32(1),
+                val: ScVal::I128(Int128Parts { hi: 0, lo: 42 }),
+            }]
+            .try_into()
+            .unwrap(),
+        ));
+        assert!(matches!(
+            validate_transfer_event(&env, &[transfer], &from, &to, 42, None),
+            Err(EventError::Invalid(_))
+        ));
+
+        let unsupported = |name: &str, address: &Address| ContractEvent {
+            type_: ContractEventType::Contract,
+            body: ContractEventBody::V0(ContractEventV0 {
+                topics: vec![
+                    ScVal::Symbol(ScSymbol(name.try_into().unwrap())),
+                    address_to_scval(&env, address),
+                ]
+                .try_into()
+                .unwrap(),
+                data: ScVal::Bool(true),
+            }),
+            ..Default::default()
+        };
+
+        let burn = unsupported("burn", &from);
+        assert!(matches!(
+            validate_burn_event(&env, &[burn], &from, 42),
+            Err(EventError::Unsupported(_))
+        ));
+
+        let mint = unsupported("mint", &to);
+        assert!(matches!(
+            validate_mint_event(&env, &[mint], &to, 42),
+            Err(EventError::Unsupported(_))
+        ));
+
+        let mut transfer = unsupported("transfer", &from);
+        let ContractEventBody::V0(body) = &mut transfer.body;
+        let mut topics = body.topics.to_vec();
+        topics.push(address_to_scval(&env, &to));
+        body.topics = topics.try_into().unwrap();
+        assert!(matches!(
+            validate_transfer_event(&env, &[transfer], &from, &to, 42, None),
+            Err(EventError::Unsupported(_))
+        ));
+    }
+
+    #[test]
     fn validates_real_sac_mint_and_clawback_events() {
         let env = Env::default();
         env.mock_all_auths();

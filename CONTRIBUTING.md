@@ -15,6 +15,8 @@ Map changed checks to the relevant SEP-41 clause or label them as harness-specif
 
 ## Contributor runway
 
+- [Mutation testing and negative controls](docs/MUTATION_TESTING.md)
+
 1. Exercise maximum amounts, zero-amount delegated transfers, and changes to allowance expiry on overwrite.
 2. Expand delegated-burn boundary checks, including rollback and expiry preservation after repeated burns.
 3. Add a protocol-specific replay before extending the supported host range.
