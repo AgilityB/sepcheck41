@@ -1546,4 +1546,109 @@ mod tests {
             ScErrorCode::MissingValue
         )))));
     }
+
+    #[test]
+    fn classify_verdict_covers_empty_integrity_and_precedence_rules() {
+        assert_eq!(classify_verdict(&[]), OverallVerdict::Inconclusive);
+
+        let inconsistent_pass = HostCheckOutcome {
+            requirement_id: "integrity-pass".into(),
+            spec_ref: "test".into(),
+            status: CheckStatus::Pass,
+            passed: false,
+            detail: "passed false with Pass status".into(),
+        };
+        assert_eq!(
+            classify_verdict(&[inconsistent_pass]),
+            OverallVerdict::ExecutionError
+        );
+
+        let inconsistent_fail = HostCheckOutcome {
+            requirement_id: "integrity-fail".into(),
+            spec_ref: "test".into(),
+            status: CheckStatus::Fail,
+            passed: true,
+            detail: "passed true with Fail status".into(),
+        };
+        assert_eq!(
+            classify_verdict(&[inconsistent_fail]),
+            OverallVerdict::ExecutionError
+        );
+
+        let inconclusive = HostCheckOutcome {
+            requirement_id: "inconclusive".into(),
+            spec_ref: "test".into(),
+            status: CheckStatus::Inconclusive,
+            passed: false,
+            detail: "indeterminate".into(),
+        };
+        let unsupported = HostCheckOutcome {
+            requirement_id: "unsupported".into(),
+            spec_ref: "test".into(),
+            status: CheckStatus::Unsupported,
+            passed: false,
+            detail: "unsupported".into(),
+        };
+
+        assert_eq!(
+            classify_verdict(&[
+                HostCheckOutcome::pass("pass", "test", "ok"),
+                inconclusive.clone(),
+                unsupported.clone(),
+                HostCheckOutcome::execution_error("error", "test", "host error"),
+                HostCheckOutcome::fail("fail", "test", "failed"),
+            ]),
+            OverallVerdict::BehaviorFail
+        );
+        assert_eq!(
+            classify_verdict(&[
+                HostCheckOutcome::execution_error("error", "test", "host error"),
+                inconclusive.clone(),
+                unsupported.clone(),
+            ]),
+            OverallVerdict::ExecutionError
+        );
+        assert_eq!(
+            classify_verdict(&[inconclusive, unsupported]),
+            OverallVerdict::Inconclusive
+        );
+        assert_eq!(
+            classify_verdict(&[
+                HostCheckOutcome::pass("pass-1", "test", "ok"),
+                HostCheckOutcome::pass("pass-2", "test", "ok"),
+            ]),
+            OverallVerdict::BehaviorPass
+        );
+
+        let unsupported_only = [HostCheckOutcome {
+            requirement_id: "unsupported".into(),
+            spec_ref: "test".into(),
+            status: CheckStatus::Unsupported,
+            passed: false,
+            detail: "unsupported".into(),
+        }];
+        assert_eq!(
+            classify_verdict(&unsupported_only),
+            OverallVerdict::PartialVerification
+        );
+    }
+
+    #[test]
+    fn all_passed_rejects_manually_tampered_passing_verdict() {
+        let mut report = HostConformanceReport::from_checks(
+            "test",
+            "behavior",
+            vec![HostCheckOutcome::pass("pass", "test", "ok")],
+            0,
+        );
+        assert!(report.all_passed());
+
+        report.verdict = OverallVerdict::BehaviorPass;
+        report.checks = vec![HostCheckOutcome::fail("fail", "test", "failed")];
+        assert!(!report.all_passed());
+
+        report.checks = vec![HostCheckOutcome::pass("pass", "test", "ok")];
+        report.verdict = OverallVerdict::BehaviorFail;
+        assert!(!report.all_passed());
+    }
 }

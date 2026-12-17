@@ -243,19 +243,6 @@ impl SacParityRunner {
         custom_id: &Address,
         user_a: &Address,
     ) -> SacParityMatrix {
-        let issuer = Address::generate(env);
-        let sac: StellarAssetContract = env.register_stellar_asset_contract_v2(issuer);
-        sac.issuer()
-            .set_flag(soroban_sdk::testutils::IssuerFlags::RevocableFlag);
-        sac.issuer()
-            .set_flag(soroban_sdk::testutils::IssuerFlags::ClawbackEnabledFlag);
-        let sac_id = sac.address();
-        let sac_token = TokenClient::new(env, &sac_id);
-        let sac_admin = StellarAssetClient::new(env, &sac_id);
-
-        let custom_token = TokenClient::new(env, custom_id);
-        let custom_as_sac_admin = StellarAssetClient::new(env, custom_id);
-
         #[allow(deprecated)]
         let protocol = env.ledger().protocol_version();
         let ledger = env.ledger().sequence();
@@ -273,6 +260,20 @@ impl SacParityRunner {
                 )],
             };
         }
+
+        let issuer = Address::generate(env);
+        let sac: StellarAssetContract = env.register_stellar_asset_contract_v2(issuer);
+        sac.issuer()
+            .set_flag(soroban_sdk::testutils::IssuerFlags::RevocableFlag);
+        sac.issuer()
+            .set_flag(soroban_sdk::testutils::IssuerFlags::ClawbackEnabledFlag);
+        let sac_id = sac.address();
+        let sac_token = TokenClient::new(env, &sac_id);
+        let sac_admin = StellarAssetClient::new(env, &sac_id);
+
+        let custom_token = TokenClient::new(env, custom_id);
+        let custom_as_sac_admin = StellarAssetClient::new(env, custom_id);
+
         let initial_custom_a = match custom_token.try_balance(user_a) {
             Ok(Ok(bal)) if bal >= 500 => bal,
             Ok(Ok(bal)) => {

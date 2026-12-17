@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Contributing Guide
+    url: https://github.com/mxrtins01/sepcheck41/blob/main/CONTRIBUTING.md
+    about: Verification commands, SEP-41 mapping rules, and contributor runway.
+  - name: Reproducibility & Toolchain Setup
+    url: https://github.com/mxrtins01/sepcheck41/blob/main/docs/REPRODUCIBILITY.md
+    about: Required Rust 1.95.0, Stellar CLI 28.1.0, and Python 3.9+ setup.

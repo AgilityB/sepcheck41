@@ -167,3 +167,138 @@ fn caller_provisioned_custom_token_parity_supports_nondefault_balance_and_setup_
         ParityStatus::ExecutionError
     );
 }
+
+#[test]
+fn classify_parity_entry_covers_all_expectations_and_outcome_precedence() {
+    use sepcheck41::{
+        classify_parity_entry, ParityExecutionOutcome, ParityExpectation, ParityStatus,
+    };
+
+    let rejected_a = ParityExecutionOutcome::Rejected("reason-a".into());
+    let rejected_b = ParityExecutionOutcome::Rejected("reason-b".into());
+
+    let cases = [
+        (
+            ParityExecutionOutcome::Succeeded,
+            ParityExecutionOutcome::Succeeded,
+            ParityExpectation::MustMatchBothSucceed,
+            ParityStatus::Match,
+        ),
+        (
+            ParityExecutionOutcome::Rejected("sac".into()),
+            ParityExecutionOutcome::Succeeded,
+            ParityExpectation::MustMatchBothSucceed,
+            ParityStatus::UnexpectedDivergence,
+        ),
+        (
+            rejected_a.clone(),
+            rejected_a.clone(),
+            ParityExpectation::MustMatchBothReject,
+            ParityStatus::Match,
+        ),
+        (
+            rejected_a.clone(),
+            rejected_b,
+            ParityExpectation::MustMatchBothReject,
+            ParityStatus::UnexpectedDivergence,
+        ),
+        (
+            ParityExecutionOutcome::Rejected("sac rejected".into()),
+            ParityExecutionOutcome::Succeeded,
+            ParityExpectation::ExpectedSacRejectsCustomSucceeds,
+            ParityStatus::ExpectedDivergence,
+        ),
+        (
+            ParityExecutionOutcome::Succeeded,
+            ParityExecutionOutcome::Rejected("custom rejected".into()),
+            ParityExpectation::ExpectedSacRejectsCustomSucceeds,
+            ParityStatus::UnexpectedDivergence,
+        ),
+        (
+            ParityExecutionOutcome::Succeeded,
+            ParityExecutionOutcome::Rejected("custom rejected".into()),
+            ParityExpectation::ExpectedSacSucceedsCustomRejects,
+            ParityStatus::ExpectedDivergence,
+        ),
+        (
+            ParityExecutionOutcome::Rejected("sac rejected".into()),
+            ParityExecutionOutcome::Succeeded,
+            ParityExpectation::ExpectedSacSucceedsCustomRejects,
+            ParityStatus::UnexpectedDivergence,
+        ),
+    ];
+
+    for (sac, custom, expectation, expected) in cases {
+        assert_eq!(
+            classify_parity_entry(&sac, &custom, expectation),
+            expected,
+            "unexpected classification for {expectation:?}: sac={sac:?}, custom={custom:?}"
+        );
+    }
+
+    assert_eq!(
+        classify_parity_entry(
+            &ParityExecutionOutcome::ExecutionError("sac trap".into()),
+            &ParityExecutionOutcome::Missing,
+            ParityExpectation::MustMatchBothSucceed,
+        ),
+        ParityStatus::ExecutionError,
+        "ExecutionError must take precedence over Missing"
+    );
+    assert_eq!(
+        classify_parity_entry(
+            &ParityExecutionOutcome::Missing,
+            &ParityExecutionOutcome::ExecutionError("custom trap".into()),
+            ParityExpectation::MustMatchBothSucceed,
+        ),
+        ParityStatus::ExecutionError,
+        "ExecutionError must take precedence over Missing"
+    );
+
+    let expired = ParityExecutionOutcome::ExpiredAllowanceSpent {
+        expiration_ledger: 100,
+        spend_ledger: 101,
+        reported_allowance: 100,
+        amount: 20,
+        sender_before: 500,
+        sender_after: 480,
+        recipient_before: 0,
+        recipient_after: 20,
+    };
+    assert_eq!(
+        classify_parity_entry(
+            &expired,
+            &ParityExecutionOutcome::Succeeded,
+            ParityExpectation::MustMatchBothSucceed,
+        ),
+        ParityStatus::UnexpectedDivergence
+    );
+}
+
+#[test]
+fn caller_custom_contract_rejects_ledger_sequence_outside_supported_bounds() {
+    use sepcheck41::{ReferenceSep41Token, ReferenceSep41TokenClient, SacParityRunner};
+    use soroban_sdk::{
+        testutils::{Address as _, Ledger as _},
+        Address, Env,
+    };
+
+    let ledger = u32::MAX - 5;
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().with_mut(|l| l.sequence_number = 1000);
+    let owner = Address::generate(&env);
+    let id = env.register(ReferenceSep41Token, ());
+    ReferenceSep41TokenClient::new(&env, &id).mint(&owner, &1_000);
+    env.ledger().with_mut(|l| l.sequence_number = ledger);
+
+    let matrix = SacParityRunner::run_against_custom_contract(&env, "LedgerBounds", &id, &owner);
+    assert_eq!(matrix.entries.len(), 1);
+    assert_eq!(
+        matrix.entries[0].status,
+        sepcheck41::ParityStatus::ExecutionError
+    );
+    assert!(matrix.entries[0]
+        .detail
+        .contains("caller parity preconditions"));
+}
