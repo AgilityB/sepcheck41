@@ -1,6 +1,6 @@
 # sepcheck41 CLI Guide
 
-`sepcheck41` runs deterministic checks for SEP-0041 v0.5.2 using the local Soroban host. [Pinned specification](https://github.com/stellar/stellar-protocol/blob/4db3e802b2929c865a27bd43f2544c979150137d/ecosystem/sep-0041.md) · [Toolchain and setup](REPRODUCIBILITY.md)
+`sepcheck41` runs deterministic checks for SEP-0041 v0.5.2 using the local Soroban host. [Pinned specification](https://github.com/stellar/stellar-protocol/blob/4db3e802b2929c865a27bd43f2544c979150137d/ecosystem/sep-0041.md) · [Toolchain and setup](REPRODUCIBILITY.md) · [Troubleshooting verdicts and setup](TROUBLESHOOTING.md)
 
 ---
 
