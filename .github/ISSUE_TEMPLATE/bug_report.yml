@@ -1,0 +1,53 @@
+name: Bug Report
+description: Report an unexpected failure, false positive/negative, or harness defect in sepcheck41.
+title: "[bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        See [CONTRIBUTING.md](../../blob/main/CONTRIBUTING.md) and [docs/REPRODUCIBILITY.md](../../blob/main/docs/REPRODUCIBILITY.md) for toolchain and verification details.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Problem Summary
+      description: Describe what happened and which component (host runner, fixture tokens, CLI/WASM inspection, or verification scripts) was involved.
+      placeholder: What failed or behaved unexpectedly?
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction Steps & Commands
+      description: Share exact steps and commands run (for example, `cargo test`, `bash scripts/run-host-conformance.sh`, or `bash scripts/verify-all.sh ./target/evidence`).
+      placeholder: |
+        1. Run ...
+        2. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected-actual
+    attributes:
+      label: Expected vs. Actual Behavior
+      description: Distinguish between setup errors, measured invariant violations, or incomplete results where applicable.
+      placeholder: |
+        Expected:
+        Actual:
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment Details
+      description: Provide OS, Rust/Cargo (`1.95.0`), `wasm32v1-none`, Stellar CLI (`28.1.0`), Python (`3.9+`), and SDK/protocol versions if relevant.
+      placeholder: |
+        - OS:
+        - `rustc --version`:
+        - `stellar --version`:
+        - `python3 --version`:
+    validations:
+      required: false
