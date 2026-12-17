@@ -108,6 +108,95 @@ fn run_state_machine_invariants(
     assert_invariants(expected_supply);
 }
 
+fn run_burn_from_boundaries(
+    env: &Env,
+    token_id: &Address,
+    accounts: &[Address; 3],
+    allowance_error: u32,
+    balance_error: u32,
+) {
+    let client = TokenClient::new(env, token_id);
+    let holder = &accounts[0];
+    let spender = &accounts[2];
+    let exp = env.ledger().sequence() + 10;
+    client.approve(holder, spender, &300, &exp);
+    client.burn_from(spender, holder, &80);
+    assert_eq!(client.allowance(holder, spender), 220);
+    client.burn_from(spender, holder, &120);
+    assert_eq!(client.allowance(holder, spender), 100);
+
+    let balances = accounts
+        .iter()
+        .map(|account| client.balance(account))
+        .collect::<Vec<_>>();
+    let supply = accounts
+        .iter()
+        .map(|account| client.balance(account))
+        .sum::<i128>();
+    assert_eq!(
+        client.try_burn_from(spender, holder, &101),
+        Err(Ok(Error::from_contract_error(allowance_error)))
+    );
+    assert_eq!(
+        accounts
+            .iter()
+            .map(|account| client.balance(account))
+            .collect::<Vec<_>>(),
+        balances
+    );
+    assert_eq!(client.allowance(holder, spender), 100);
+    assert_eq!(
+        accounts
+            .iter()
+            .map(|account| client.balance(account))
+            .sum::<i128>(),
+        supply
+    );
+
+    env.ledger().with_mut(|l| l.sequence_number = exp);
+    assert_eq!(client.allowance(holder, spender), 100);
+    client.burn_from(spender, holder, &100);
+    assert_eq!(client.allowance(holder, spender), 0);
+    env.ledger().with_mut(|l| l.sequence_number = exp + 1);
+    assert_eq!(client.allowance(holder, spender), 0);
+    assert_eq!(
+        client.try_burn_from(spender, holder, &1),
+        Err(Ok(Error::from_contract_error(allowance_error)))
+    );
+
+    client.transfer(holder, &accounts[1], &600);
+    assert_eq!(client.balance(holder), 100);
+    let balance_exp = env.ledger().sequence() + 10;
+    client.approve(holder, spender, &300, &balance_exp);
+    let snapshot_allowance = client.allowance(holder, spender);
+    let snapshot_supply = accounts
+        .iter()
+        .map(|account| client.balance(account))
+        .sum::<i128>();
+    assert_eq!(
+        client.try_burn_from(spender, holder, &101),
+        Err(Ok(Error::from_contract_error(balance_error)))
+    );
+    assert_eq!(client.balance(holder), 100);
+    assert_eq!(client.allowance(holder, spender), snapshot_allowance);
+    assert_eq!(
+        accounts
+            .iter()
+            .map(|account| client.balance(account))
+            .sum::<i128>(),
+        snapshot_supply
+    );
+    client.burn_from(spender, holder, &100);
+    assert_eq!(client.allowance(holder, spender), 200);
+    assert_eq!(
+        accounts
+            .iter()
+            .map(|account| client.balance(account))
+            .sum::<i128>(),
+        snapshot_supply - 100
+    );
+}
+
 #[test]
 fn state_machine_invariants_hold_on_real_sac_v2() {
     let env = Env::default();

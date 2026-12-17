@@ -36,7 +36,7 @@ const SEP41_SIGNATURES: &[(&str, &[ScSpecTypeDef], &[ScSpecTypeDef])] = &[
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum WasmVerificationVerdict {
     /// Valid WASM, `contractspecv0` parsed with valid SEP-41 function signatures/arities,
-    /// all 10 required exports present, registered in Soroban host, and 5/5 read probes passed.
+    /// all 10 required exports, registered in Soroban host, and 5/5 read probes passed.
     /// Does NOT imply full stateful behavioral conformance.
     InterfaceValid,
     /// Invalid WASM header, missing `contractspecv0`, missing required SEP-41 exports,
@@ -100,7 +100,7 @@ impl WasmInspectionReport {
     }
 
     pub fn to_markdown(&self) -> String {
-        format!(
+        let mut out = format!(
             "# SEP-41 External WASM Inspection: {}\n\n- **Verdict:** `{:?}`\n- **SHA-256:** `{}`\n- **Size:** {} bytes\n- **Valid WASM Header:** {}\n- **WASM Validation Error:** {}\n- **Has `contractspecv0`:** {} (parsed: {})\n- **Registered in Soroban Host:** {}\n- **Registration Detail:** {}\n- **Constructor Arguments:** {:?}\n- **Live Read Probes Passed:** {}/{}\n- **Missing SEP-41 Exports:** {}\n- **Spec Signature Errors:** {}\n- **Scope Note:** {}\n",
             self.path,
             self.verdict,
@@ -126,7 +126,19 @@ impl WasmInspectionReport {
                 self.spec_signature_errors.join("; ")
             },
             self.scope_note
-        )
+        );
+        if !self.live_read_probes.is_empty() {
+            out.push_str("\n| Probe | Status | Detail |\n| :--- | :---: | :--- |\n");
+            for probe in &self.live_read_probes {
+                out.push_str(&format!(
+                    "| `{}` | `{}` | {} |\n",
+                    probe.probe,
+                    if probe.passed { "PASS" } else { "FAIL" },
+                    probe.detail
+                ));
+            }
+        }
+        out
     }
 }
 
@@ -672,5 +684,107 @@ mod tests {
         assert_eq!(report.verdict, WasmVerificationVerdict::InterfaceInvalid);
         assert!(report.wasm_validation_error.is_some());
         assert!(!report.host_registered);
+    }
+
+    #[test]
+    fn markdown_live_probe_table_is_optional() {
+        let mut report = WasmInspectionReport {
+            path: "contract.wasm".into(),
+            byte_size: 123,
+            wasm_sha256: "abc123".into(),
+            verdict: WasmVerificationVerdict::PartialVerification,
+            scope_note: "test scope".into(),
+            valid_wasm_header: true,
+            wasm_validation_error: None,
+            constructor_input_types: Vec::new(),
+            has_contract_spec: true,
+            contract_spec_parsed: true,
+            spec_functions: Vec::new(),
+            spec_signature_errors: vec!["signature error".into()],
+            exported_functions: Vec::new(),
+            missing_sep41_exports: vec!["balance".into(), "allowance".into()],
+            host_registered: true,
+            host_registration_error: None,
+            live_decimals_probe: Some(18),
+            live_read_probes: vec![LiveReadProbeResult {
+                probe: "decimals".into(),
+                passed: true,
+                detail: "returned 18".into(),
+            }],
+            live_read_probes_passed: 1,
+            live_read_probes_total: 5,
+        };
+        let markdown = report.to_markdown();
+        assert!(markdown.contains("- **Verdict:** `PartialVerification`"));
+        assert!(markdown.contains("- **SHA-256:** `abc123`"));
+        assert!(markdown.contains("- **Size:** 123 bytes"));
+        assert!(markdown.contains("- **Missing SEP-41 Exports:** balance, allowance"));
+        assert!(markdown.contains("- **Spec Signature Errors:** signature error"));
+        assert!(markdown.contains("| `decimals` | `PASS` | returned 18 |"));
+        report.live_read_probes.clear();
+        report.missing_sep41_exports.clear();
+        report.spec_signature_errors.clear();
+        let markdown = report.to_markdown();
+        assert!(!markdown.contains("| Probe | Status | Detail |"));
+        assert!(markdown.contains("- **Missing SEP-41 Exports:** none"));
+        assert!(markdown.contains("- **Spec Signature Errors:** none"));
+    }
+
+    #[test]
+    fn non_function_contract_spec_entries_are_skipped() {
+        use soroban_sdk::xdr::{ScSpecUdtErrorEnumV0, ScSpecUdtStructV0, StringM, WriteXdr};
+        let functions = reference_signatures();
+        let entries = [
+            ScSpecEntry::UdtStructV0(ScSpecUdtStructV0 {
+                doc: StringM::default(),
+                lib: StringM::default(),
+                name: "TokenData".try_into().unwrap(),
+                fields: Vec::new().try_into().unwrap(),
+            }),
+            ScSpecEntry::UdtErrorEnumV0(ScSpecUdtErrorEnumV0 {
+                doc: StringM::default(),
+                lib: StringM::default(),
+                name: "TokenError".try_into().unwrap(),
+                cases: Vec::new().try_into().unwrap(),
+            }),
+        ];
+        let mut payload = Vec::new();
+        for entry in entries {
+            payload.extend(entry.to_xdr(Limits::none()).unwrap());
+        }
+        for function in &functions {
+            payload.extend(
+                ScSpecEntry::FunctionV0(function.clone())
+                    .to_xdr(Limits::none())
+                    .unwrap(),
+            );
+        }
+        let parsed = parse_contractspec_v0(&payload).unwrap();
+        assert_eq!(parsed.len(), 10);
+        assert!(validate_sep41_spec_signatures(&parsed).is_empty());
+    }
+
+    #[test]
+    fn corrupt_contract_spec_is_interface_invalid() {
+        fn section(module: &mut Vec<u8>, kind: u8, payload: &[u8]) {
+            module.push(kind);
+            let mut remaining = payload.len();
+            while remaining >= 128 {
+                module.push((remaining as u8 & 127) | 128);
+                remaining >>= 7;
+            }
+            module.push(remaining as u8);
+            module.extend_from_slice(payload);
+        }
+        let mut module = b"\0asm\x01\0\0\0".to_vec();
+        section(&mut module, 0, b"\x0econtractspecv0\x01\x02\x03");
+        let report = inspect_external_wasm_bytes("corrupt.wasm", &module);
+        assert_eq!(report.verdict, WasmVerificationVerdict::InterfaceInvalid);
+        assert!(report.has_contract_spec);
+        assert!(!report.contract_spec_parsed);
+        assert!(report
+            .spec_signature_errors
+            .iter()
+            .any(|error| error.contains("failed to decode contractspecv0 XDR")));
     }
 }
